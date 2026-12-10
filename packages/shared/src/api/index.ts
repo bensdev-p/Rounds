@@ -98,20 +98,23 @@ export async function listPimpableScripts(
   onReject: RejectHandler = warnRejected,
   { includeFixtures = false }: { includeFixtures?: boolean } = {},
 ): Promise<ScriptSummary[]> {
-  const [scripts, questions, progress] = await Promise.all([
+  const [scripts, progress] = await Promise.all([
     // RLS decides what's visible: approved, plus in-review when previewing.
-    client.from('illness_scripts').select('*').in('status', ['approved', 'in_review']).order('id'),
-    client.from('questions').select('script_id'),
+    // Questions are counted per script in the database: listing every question
+    // row would stop at the API's row limit (1000) and hide scripts past it.
+    client
+      .from('illness_scripts')
+      .select('*, questions(count)')
+      .in('status', ['approved', 'in_review'])
+      .order('id'),
     client.from('script_progress').select('script_id, best_rung'),
   ]);
 
-  const parsed = parseRows(unwrap(scripts, 'Loading scripts'), scriptFromRow);
+  const rows = unwrap(scripts, 'Loading scripts');
+  const parsed = parseRows(rows, scriptFromRow);
   onReject('illness_scripts', parsed.rejected);
 
-  const counts = new Map<string, number>();
-  for (const q of unwrap(questions, 'Loading questions')) {
-    counts.set(q.script_id, (counts.get(q.script_id) ?? 0) + 1);
-  }
+  const counts = new Map<string, number>(rows.map((row) => [row.id, row.questions[0]?.count ?? 0]));
   const best = new Map(unwrap(progress, 'Loading progress').map((p) => [p.script_id, p.best_rung]));
 
   return parsed.items
